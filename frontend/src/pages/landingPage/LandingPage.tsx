@@ -14,10 +14,15 @@ import {
   X,
   Mail,
   LogOut,
+  Pencil,
+  User,
 } from "lucide-react";
 import "./LandingPage.css";
 import logo from "../../assets/logo-smartscout.png";
 import { isAuthenticated, getUser, clearSession } from "../../services/api";
+import { useMyProfile } from "../../features/profiles/hooks/useMyProfile";
+import { resolveAvatarUrl } from "../../features/profiles/mappers";
+import { getProfilePath, PROFILE_EDIT_PATH } from "../../shared/lib/profileRoutes";
 
 export default function LandingPage() {
   const navigate = useNavigate();
@@ -31,10 +36,21 @@ export default function LandingPage() {
     : "Usuário";
   const userInitial = userName.charAt(0).toUpperCase();
 
+  // A landing tem navegacao propria, fora do Header compartilhado, entao
+  // precisa buscar o avatar por conta. `enabled` evita chamar /profiles/me
+  // para visitante deslogado, que so receberia 401.
+  const { data: meuPerfil } = useMyProfile({ enabled: loggedIn });
+  const avatarUrl = resolveAvatarUrl(meuPerfil?.profile.avatar_url ?? null);
+
   function handleLogout() {
     clearSession();
     setShowProfileModal(false);
     navigate(0);
+  }
+
+  function irPara(caminho: string) {
+    setShowProfileModal(false);
+    navigate(caminho);
   }
 
   useEffect(() => {
@@ -75,7 +91,11 @@ export default function LandingPage() {
                 onClick={() => setShowProfileModal(true)}
                 title="Perfil"
               >
-                <div className="nav-avatar">{userInitial}</div>
+                <div className="nav-avatar">
+                  {avatarUrl
+                    ? <img src={avatarUrl} alt={`Foto de perfil de ${userName}`} className="nav-avatar-img" />
+                    : userInitial}
+                </div>
               </button>
             </>
           ) : (
@@ -95,7 +115,11 @@ export default function LandingPage() {
             </button>
 
             <div className="landing-profile-top">
-              <div className="landing-profile-avatar">{userInitial}</div>
+              <div className="landing-profile-avatar">
+                {avatarUrl
+                  ? <img src={avatarUrl} alt={`Foto de perfil de ${userName}`} className="landing-profile-avatar-img" />
+                  : userInitial}
+              </div>
               <h2 className="landing-profile-name">{userName}</h2>
               <p className="landing-profile-sub">Informações da conta</p>
             </div>
@@ -110,7 +134,16 @@ export default function LandingPage() {
               </div>
             </div>
 
-            <div className="landing-profile-actions">
+              <div className="landing-profile-actions">
+              <button
+                className="landing-btn-analyze"
+                onClick={() => user && irPara(getProfilePath(user))}
+              >
+                <User size={16} /> Ver meu perfil
+              </button>
+              <button className="landing-btn-close" onClick={() => irPara(PROFILE_EDIT_PATH)}>
+                <Pencil size={16} /> Editar perfil
+              </button>
               <Link to="/app" className="landing-btn-analyze" onClick={() => setShowProfileModal(false)}>
                 Iniciar análise <ArrowRight size={16} />
               </Link>
@@ -166,12 +199,16 @@ export default function LandingPage() {
           </div>
         </div>
 
-        <div className="hero-scroll-hint">
+        <a
+          href="#como-funciona"
+          className="hero-scroll-hint"
+          aria-label="Rolar para a seção como funciona"
+        >
           <div className="scroll-mouse">
             <div className="scroll-wheel" />
           </div>
           <span>Role para baixo</span>
-        </div>
+        </a>
       </section>
 
       <div className="stats-bar">

@@ -66,13 +66,46 @@ OCR_MIN_CONFIDENCE = 0.40
 TORSO_Y_START = 0.10
 TORSO_Y_END = 0.65
 
-# Fator de upscale do crop antes do OCR (maior = melhor, mas mais lento)
-OCR_UPSCALE_FACTOR = 3
-
 # Tamanho mínimo do crop para rodar OCR (abaixo disso, descartamos)
 # 35px filtra crops de torcedores parcialmente visíveis na arquibancada
 MIN_CROP_H = 15
 MIN_CROP_W = 8
+
+
+# ==========================================================
+# FALLBACK EASYOCR (VALIDAÇÃO / REFORÇO DE LEITURAS DO YOLO)
+# ==========================================================
+# Confiança média do YOLO abaixo da qual qualquer leitura
+# (independente do dígito) aciona o EasyOCR como segunda opinião para
+# validação/reforço.
+LOW_CONF_YOLO_THRESHOLD = 0.60
+
+# Define se crops sem leitura do YOLO (None) devem acionar o EasyOCR.
+# Desligado por padrão para evitar leituras espúrias em frentes de
+# camisa, listras ou patrocínios quando o número não está visível.
+FALLBACK_ON_EMPTY_YOLO = False
+
+# Define se o EasyOCR pode sobrescrever o número do YOLO em caso de
+# discordância. Desligado por padrão: com o modelo YOLO balanceado,
+# o EasyOCR atua apenas validando/reforçando concordâncias.
+ALLOW_EASYOCR_OVERRIDE = False
+
+# Confiança mínima (já ponderada pela "completeness") para aceitar uma
+# leitura do EasyOCR — seja para aplicar bônus de concordância, seja
+# quando FALLBACK_ON_EMPTY_YOLO / ALLOW_EASYOCR_OVERRIDE estiverem ativos.
+EASYOCR_MIN_CONFIDENCE = 0.40
+
+# Peso aplicado à confiança do EasyOCR quando ele é a ÚNICA fonte da
+# leitura final (quando FALLBACK_ON_EMPTY_YOLO ou ALLOW_EASYOCR_OVERRIDE
+# estão ativos). O EasyOCR não foi treinado nas fontes estilizadas de
+# camisas de futebol, então seu voto isolado vale menos que um voto do
+# YOLO no soft-voting.
+EASYOCR_ALONE_VOTE_WEIGHT = 0.6
+
+# Multiplicador de reforço quando YOLO e EasyOCR concordam no mesmo
+# número: a concordância reforça leituras de baixa confiança do YOLO.
+# Resultado é limitado (clamp) a 1.0 no código de merge.
+EASYOCR_AGREEMENT_BONUS = 1.3
 
 
 # ==========================================================
@@ -155,6 +188,11 @@ SCOREBOARD_ZONE_BOTTOM = 0.10
 # Aspect ratio máximo (largura/altura) — bboxes mais largos são descartados
 # Filtra bboxes panorâmicas geradas pelo tracker e overlays horizontais
 MAX_PLAYER_ASPECT_RATIO = 2.5
+
+
+# Máximo de crops enviados ao EasyOCR por lote no fallback.
+# Acima disso, processa só os melhores (com leitura prévia / maior área) e ignora o resto.
+MAX_EASYOCR_CROPS_PER_FRAME = 8
 
 
 # ==========================================================

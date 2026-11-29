@@ -33,6 +33,7 @@ def pipeline():
     with patch("ml.detector.YoloDetector"), \
          patch("ml.detector.BallDetector"), \
          patch("ml.scripts.jersey_reader.JerseyReader"), \
+         patch("ml.scripts.ocr_reader.TraditionalOcrReader"), \
          patch("ml.scripts.ball_event_detector.BallEventDetector"), \
          patch("ml.scripts.kinematic_analyzer.KinematicAnalyzer"), \
          patch("ml.scripts.clip_writer.ClipWriter"), \
@@ -47,6 +48,7 @@ def pipeline():
             p.detector = MagicMock()
             p.ball_detector = MagicMock()
             p.jersey_reader = MagicMock()
+            p.ocr_reader = MagicMock()
             p.ball_event_detector = MagicMock()
             p.kinematic_analyzer = MagicMock()
             p.clip_writer = MagicMock()
@@ -304,6 +306,90 @@ class TestGetSafeFps:
         mock_cap.get.return_value = 10.0
         from ml.scripts.video_pipeline import VideoPipeline
         assert VideoPipeline._get_safe_fps(mock_cap) == 10.0
+
+
+# ===========================================================================
+# _apply_ocr_fallback
+# ===========================================================================
+
+class TestApplyOcrFallback:
+    """
+    _apply_ocr_fallback só deve chamar self.ocr_reader.read_batch sobre o
+    subconjunto de crops cujo resultado do YOLO dispara needs_ocr_fallback
+    (leituras de baixa confiança do YOLO por padrão, independente do dígito).
+    """
+
+    def _crops(self, n):
+        return [MagicMock(name=f"crop{i}") for i in range(n)]
+
+    def test_high_confidence_and_empty_crops_skip_easyocr_entirely(self, pipeline):
+        pipeline.ocr_reader.reset_mock()
+        crops = self._crops(3)
+        yolo_results = [[(10, 0.9)], [], [(8, 0.65)]]
+
+        merged, sources = pipeline._apply_ocr_fallback(crops, yolo_results, -1)
+
+        assert merged == yolo_results
+        assert sources == ["yolo", "none", "yolo"]
+        pipeline.ocr_reader.read_batch.assert_not_called()
+
+    def test_only_low_confidence_crops_are_sent_to_easyocr(self, pipeline):
+        pipeline.ocr_reader.reset_mock()
+        crops = self._crops(4)
+        # crop 0: alta confiança -> não dispara
+        # crop 1: vazio -> não dispara por padrão (FALLBACK_ON_EMPTY_YOLO=False)
+        # crop 2: baixa confiança (dígito 5) -> dispara e discordância mantém YOLO
+        # crop 3: baixa confiança (dígito 8) -> dispara e concordância reforça YOLO
+        yolo_results = [[(17, 0.95)], [], [(5, 0.45)], [(8, 0.50)]]
+        pipeline.ocr_reader.read_batch.return_value = [
+            [(11, 0.95, 1.0)],
+            [(8, 0.9, 1.0)],
+        ]
+
+        merged, sources = pipeline._apply_ocr_fallback(crops, yolo_results, -1)
+
+        called_crops = pipeline.ocr_reader.read_batch.call_args[0][0]
+        assert called_crops == [crops[2], crops[3]]
+        assert merged[0] == [(17, 0.95)]
+        assert sources[0] == "yolo"
+        assert merged[1] == []
+        assert sources[1] == "none"
+        assert merged[2] == [(5, 0.45)]
+        assert sources[2] == "yolo"
+        assert merged[3] == [(8, pytest.approx(0.50 * 1.3))]
+        assert sources[3] == "yolo+ocr"
+
+    def test_respects_max_crops_limit_prioritizing_larger_area(self, pipeline, monkeypatch):
+        # Patch onde a constante é USADA (video_pipeline importou por valor)
+        monkeypatch.setattr("ml.scripts.video_pipeline.MAX_EASYOCR_CROPS_PER_FRAME", 2)
+        pipeline.ocr_reader.reset_mock()
+
+        crops = self._crops(4)
+        shapes = [(50, 50, 3), (120, 120, 3), (80, 80, 3), (40, 40, 3)]
+        for c, shape in zip(crops, shapes):
+            c.shape = shape
+
+        yolo_results = [[(4, 0.45)], [(7, 0.50)], [(12, 0.42)], [(9, 0.55)]]
+
+        # Top-2 maiores áreas: crop 1 (14400) e crop 2 (6400), reordenados pelo índice original
+        pipeline.ocr_reader.read_batch.return_value = [
+            [(7, 0.9, 1.0)],   # crop 1
+            [(12, 0.85, 1.0)], # crop 2
+        ]
+
+        merged, sources = pipeline._apply_ocr_fallback(crops, yolo_results, -1)
+
+        called_crops = pipeline.ocr_reader.read_batch.call_args[0][0]
+        assert called_crops == [crops[1], crops[2]]
+
+        assert sources[1] == "yolo+ocr"
+        assert merged[1] == [(7, pytest.approx(0.50 * 1.3))]
+        assert sources[2] == "yolo+ocr"
+        assert merged[2] == [(12, pytest.approx(0.42 * 1.3))]
+        assert sources[0] == "yolo"
+        assert merged[0] == [(4, 0.45)]
+        assert sources[3] == "yolo"
+        assert merged[3] == [(9, 0.55)]
 
     def test_fps_at_boundary_120_valid(self):
         mock_cap = MagicMock()

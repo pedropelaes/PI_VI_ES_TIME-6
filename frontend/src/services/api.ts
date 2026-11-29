@@ -1,4 +1,6 @@
-const API_BASE = import.meta.env.VITE_API_PATH ?? "http://127.0.0.1:8000/api/v1";
+import type { UserRole } from "../shared/lib/userRole";
+
+export const API_BASE = import.meta.env.VITE_API_PATH ?? "http://127.0.0.1:8000/api/v1";
 const REQUEST_TIMEOUT_MS = 15000;
 
 function fetchWithTimeout(url: string, options: RequestInit): Promise<Response> {
@@ -16,6 +18,7 @@ export interface UserResponse {
   email: string;
   first_name: string;
   last_name: string;
+  role: UserRole;
   max_clips_allowed: number;
 }
 
@@ -35,18 +38,22 @@ export interface RegisterBody {
   password: string;
   first_name: string;
   last_name: string;
+  /** Imutavel apos o cadastro: nao existe troca de papel (secao 8 da spec F2). */
+  role: UserRole;
 }
 
 
 
-export type JobStatusType = "PENDING" | "FAST_SCAN" | "WAITING_USER" | "DEEP_SCAN" | "TRACKING" | "EXTRACTING" | "COMPLETED" | "ERROR";
+export type JobStatusType = "DOWNLOADING" | "PENDING" | "CONVERTING" | "FAST_SCAN" | "WAITING_USER" | "DEEP_SCAN" | "TRACKING" | "EXTRACTING" | "COMPLETED" | "ERROR";
 
 export interface ClipResult {
   id: string;
-  file_url: string;
+  file_url: string | null;
+  status: string;
   start_timestamp: number;
   end_timestamp: number;
   duration: number;
+  published_at?: string | null;
 }
 
 export type Candidate = {
@@ -61,14 +68,17 @@ export type Candidate = {
 export interface JobStatus {
   job_id: string;
   status: JobStatusType;
+  download_progress?: number | null;
   candidates?: Candidate[];
   clips: ClipResult[];
 }
 
 export interface ClipHistoryItem {
   id: string;
-  file_url: string;
+  file_url: string | null;
+  status: string;
   duration: string;
+  published_at: string | null;
 }
 
 export interface ClipHistoryGroup {
@@ -221,6 +231,54 @@ export async function createJob(
   }
 }
 
+export interface GoogleDriveJobPayload {
+  fileId: string;
+  googleAccessToken: string;
+  targetNumber: number;
+  startTs: number;
+  endTs: number;
+}
+
+export async function createJobFromGoogleDrive(
+  payload: GoogleDriveJobPayload
+): Promise<{ job_id: string; status: string }> {
+  const token = getToken();
+  try {
+    const res = await fetch(`${import.meta.env.VITE_API_PATH}/jobs/import/google-drive`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        file_id: payload.fileId,
+        google_access_token: payload.googleAccessToken,
+        target_number: payload.targetNumber,
+        start_ts: payload.startTs,
+        end_ts: payload.endTs,
+      }),
+    });
+    if (res.status === 401) {
+      const data = await res.json().catch(() => ({}));
+      if (data.detail && typeof data.detail === "string" && data.detail.includes("Google")) {
+        throw new Error(data.detail);
+      }
+      clearSession();
+      window.location.href = "/login";
+      throw new Error("Sessão expirada.");
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail ?? "Erro ao iniciar importação do Google Drive.");
+    }
+    return res.json();
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError")
+      throw new Error("Servidor não respondeu. Verifique se o backend está rodando e tente novamente.");
+    throw err;
+  }
+}
+
 export async function getJobStatus(jobId: string): Promise<JobStatus> {
   return authRequest<JobStatus>(`/jobs/${jobId}`);
 }
@@ -231,6 +289,14 @@ export async function listClips(): Promise<ClipHistoryGroup[]> {
 
 export async function deleteClip(clipId: string): Promise<void> {
   await authRequest<void>(`/clips/${clipId}`, { method: "DELETE" });
+}
+
+export async function publishClip(clipId: string): Promise<void> {
+  await authRequest<void>(`/clips/${clipId}/publish`, { method: "POST" });
+}
+
+export async function unpublishClip(clipId: string): Promise<void> {
+  await authRequest<void>(`/clips/${clipId}/publish`, { method: "DELETE" });
 }
 
 export async function deleteJobClips(jobId: string): Promise<void> {
